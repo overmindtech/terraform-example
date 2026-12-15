@@ -33,7 +33,7 @@ terraform {
   }
   backend "s3" {
     # note that this configuration is only used on the github actions demo
-    # example. HCP Terraform ignores this.
+    # example.
     bucket         = "replaceme-with-a-unique-bucket-name"
     dynamodb_table = "overmind-tf-example-state"
     key            = "terraform-example.tfstate"
@@ -64,7 +64,7 @@ resource "aws_dynamodb_table" "terraform-example-lock-table" {
 
 resource "aws_iam_role" "deploy_role" {
   name                 = var.example_env
-  description          = "This is the role used by terraform running on github actions or Terraform Cloud to deploy."
+  description          = "This is the role used by terraform running on GitHub Actions, env0 or Spacelift to deploy."
   max_session_duration = 3600
 
   assume_role_policy = jsonencode({
@@ -84,22 +84,6 @@ resource "aws_iam_role" "deploy_role" {
           },
           StringEquals = {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          }
-        }
-      },
-      {
-        Sid    = "AllowTerraformOIDC",
-        Effect = "Allow",
-        Principal = {
-          Federated = aws_iam_openid_connect_provider.tfc_provider[0].arn
-        },
-        Action = ["sts:AssumeRoleWithWebIdentity"]
-        Condition = {
-          StringLike = {
-            "app.terraform.io:sub" = "organization:Overmind:project:Example:workspace:terraform-example:run_phase:*"
-          },
-          StringEquals = {
-            "app.terraform.io:aud" = "aws.workload.identity"
           }
         }
       },
@@ -269,25 +253,8 @@ resource "aws_iam_openid_connect_provider" "github" {
   thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", ]
 }
 
-# Data source used to grab the TLS certificate for Terraform Cloud.
-#
-# https://registry.terraform.io/providers/hashicorp/tls/latest/docs/data-sources/certificate
-data "tls_certificate" "tfc_certificate" {
-  url = "https://app.terraform.io"
-}
-
 data "tls_certificate" "env0" {
   url = "https://login.app.env0.com"
-}
-
-# Creates an OIDC provider which is restricted to
-#
-# https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_openid_connect_provider
-resource "aws_iam_openid_connect_provider" "tfc_provider" {
-  count           = var.example_env == "terraform-example" ? 1 : 0
-  url             = data.tls_certificate.tfc_certificate.url
-  client_id_list  = ["aws.workload.identity"]
-  thumbprint_list = [data.tls_certificate.tfc_certificate.certificates[0].sha1_fingerprint]
 }
 
 resource "aws_iam_openid_connect_provider" "env0" {
@@ -331,28 +298,6 @@ resource "google_iam_workload_identity_pool_provider" "github" {
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
-  }
-}
-
-# Terraform Cloud OIDC provider
-resource "google_iam_workload_identity_pool_provider" "tfc" {
-  count = var.example_env == "terraform-example" ? 1 : 0
-
-  workload_identity_pool_id          = google_iam_workload_identity_pool.deploy.workload_identity_pool_id
-  workload_identity_pool_provider_id = "terraform-cloud"
-  display_name                       = "Terraform Cloud"
-
-  attribute_mapping = {
-    "google.subject"                   = "assertion.sub"
-    "attribute.terraform_workspace"    = "assertion.terraform_workspace_name"
-    "attribute.terraform_organization" = "assertion.terraform_organization_name"
-  }
-
-  attribute_condition = "assertion.terraform_organization_name == 'Overmind'"
-
-  oidc {
-    issuer_uri        = "https://app.terraform.io"
-    allowed_audiences = ["gcp.workload.identity"]
   }
 }
 
@@ -412,14 +357,6 @@ resource "google_service_account_iam_member" "github_wif" {
   service_account_id = google_service_account.deploy.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.deploy.name}/attribute.repository/overmindtech/terraform-example"
-}
-
-resource "google_service_account_iam_member" "tfc_wif" {
-  count = var.example_env == "terraform-example" ? 1 : 0
-
-  service_account_id = google_service_account.deploy.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.deploy.name}/attribute.terraform_organization/Overmind"
 }
 
 resource "google_service_account_iam_member" "env0_wif" {
